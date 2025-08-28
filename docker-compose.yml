@@ -1,0 +1,105 @@
+version: '3.8'
+
+services:
+  # --- STACK ZABBIX ---
+  zabbix-db:
+    image: postgres:15-alpine
+    container_name: zabbix-db
+    volumes:
+      - zabbix_db_data:/var/lib/postgresql/data
+    env_file:
+      - .env
+    networks:
+      - monitor-net
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:latest
+    container_name: zabbix-server
+    depends_on:
+      - zabbix-db
+    ports:
+      - "10051:10051"
+    volumes:
+      - zabbix_server_data:/var/lib/zabbix
+    env_file:
+      - .env
+    environment:
+      - DB_SERVER_HOST=zabbix-db
+    networks:
+      - monitor-net
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:latest
+    container_name: zabbix-web
+    depends_on:
+      - zabbix-server
+    ports:
+      - "8080:8080" # Acesse o Zabbix em http://localhost:8080
+    environment:
+      - ZBX_SERVER_HOST=zabbix-server
+      - DB_SERVER_HOST=zabbix-db
+    env_file:
+      - .env
+    networks:
+      - monitor-net
+
+  zabbix-agent:
+    image: zabbix/zabbix-agent:latest
+    container_name: zabbix-agent
+    privileged: true # Necessário para monitorar o host docker
+    pid: "host"
+    volumes: 
+      - /var/run/docker.sock:/var/run/docker.sock:ro 
+    environment:
+      - ZBX_SERVER_HOST=zabbix-server
+    networks:
+      - monitor-net
+
+  # --- STACK ELK ---
+  elasticsearch:
+    image: elasticsearch:8.14.1
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m" # Limite de memória para ambiente de prática
+      - xpack.security.enabled=false # Desativa a segurança para facilitar a prática
+    ports:
+      - "9200:9200"
+    volumes:
+      - elk_es_data:/usr/share/elasticsearch/data
+    networks:
+      - monitor-net
+
+  logstash:
+    image: logstash:8.14.1
+    container_name: logstash
+    depends_on:
+      - elasticsearch
+    ports:
+      - "5044:5044" # Porta para receber logs
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline/
+    networks:
+      - monitor-net
+
+  kibana:
+    image: kibana:8.14.1
+    container_name: kibana
+    depends_on:
+      - elasticsearch
+    ports:
+      - "5601:5601" # Acesse o Kibana em http://localhost:5601
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    networks:
+      - monitor-net
+
+# --- VOLUMES E REDE ---
+volumes:
+  zabbix_db_data:
+  zabbix_server_data:
+  elk_es_data:
+
+networks:
+  monitor-net:
+    driver: bridge
